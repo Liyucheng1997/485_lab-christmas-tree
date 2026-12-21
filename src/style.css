@@ -155,6 +155,7 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border: 0; bo
   background: var(--lg-sheen), rgba(var(--lg-tint), .66);
   transform: translate(-50%, 10px) scale(.97); opacity: 0; transition: transform .45s var(--spring), opacity .3s;
 }
+body.sealed .toast { bottom: auto; top: 9vh; } /* 别压住礼盒下面那行字 */
 .toast.on { transform: translate(-50%, 0); opacity: 1; }
 
 .loading { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; background: #05070f; transition: opacity 1.1s ease, visibility 0s 1.1s; }

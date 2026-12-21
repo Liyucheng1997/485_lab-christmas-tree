@@ -4,7 +4,7 @@
 
 树上可以挂自己的照片，点开翻看，给这一年做个回顾。
 
-**在线打开：https://liyucheng1997.github.io/485_lab-christmas-tree/** （建议打开声音）
+**在线打开：https://gift.liyucheng.me** （建议打开声音；备用地址 https://liyucheng1997.github.io/485_lab-christmas-tree/ ）
 
 ## 怎么打开
 
@@ -49,7 +49,9 @@ npm run dev
 
 只存在这台电脑、这个浏览器的本地存储（IndexedDB）里，不上传到任何地方。换浏览器或清除浏览器数据后照片会不在，原图请自己留好。
 
-转送用的信（收件人、正文、署名）只写在链接 `#` 后面，同样不经过任何服务器；拿到链接的人都能看到内容。
+照片跟着网址走：在备用地址挂的照片，不会出现在 gift.liyucheng.me 上。
+
+转送用的信在浏览器里加密以后才存到服务器，口令只在链接 `#` 后面，服务器上只有密文；拿到链接的人都能看到内容。
 
 ## 代码结构
 
@@ -65,8 +67,16 @@ npm run dev
 | `src/decor.js` | 灯串（含光晕和把灯光染到针叶上）、彩球、金珠链、树顶星、礼物盒 |
 | `src/pine.js` | 远处和村里的雪松 |
 | `src/snow.js` / `src/flurry.js` | 飘雪 / 摇一摇扬起来的雪和火花 |
-| `src/letter.js` | 信，以及转送链接的生成和读取 |
+| `src/letter.js` / `src/gift.js` | 信 / 转送链接的加密、生成和读取 |
+| `server/gift-server.mjs` | 存信的小服务，零依赖，只收发密文 |
+| `deploy/` | 服务器上的 nginx 和 systemd 配置，`deploy/server.sh` 更新它们 |
 | `src/photos.js` / `src/viewer.js` | 树上的照片、本地保存 / 照片查看器和自动播放 |
 | `src/main.js` | 把以上接起来：界面、设置、交互、主循环 |
+
+## 部署
+
+推送 `main` → GitHub Actions 构建并发布到 GitHub Pages。gift.liyucheng.me 的页面由服务器上的 nginx 转自 Pages，会跟着自动更新（约 1 分钟缓存）。
+
+只有改了 `server/` 或 `deploy/` 才需要另外运行一次 `bash deploy/server.sh`。信存在服务器的 `/var/lib/gift`。
 
 技术栈：three.js + Vite，没有用任何外部模型、贴图或音频文件，全部是代码生成的。曲子都是公有领域的老歌：《钟声颂歌》《平安夜》《圣诞树》《铃儿响叮当》《祝你圣诞快乐》。

@@ -11,7 +11,8 @@ import { createVillage } from "./village.js";
 import { createGlobe } from "./globe.js";
 import { createFlurry } from "./flurry.js";
 import { createRitual, T_LID, T_STAR, T_OUT, T_END } from "./ritual.js";
-import { createLetter, readGift } from "./letter.js";
+import { createLetter } from "./letter.js";
+import { readGift } from "./gift.js";
 import { createAudio } from "./audio.js";
 import { W, clamp, lerp } from "./util.js";
 
@@ -33,7 +34,7 @@ const PRESETS = {
 };
 
 // ------------------------------------------------------------------ 场景
-const gift = readGift();
+const { gift, error: giftError } = await readGift();
 const stage = createStage(canvas);
 const { world } = stage;
 const tree = buildTree();
@@ -600,6 +601,7 @@ stage.renderer.setAnimationLoop(() => frame());
 requestAnimationFrame(() => {
   $("#loading").classList.add("done");
   if (phase === "free") stage.flyHome(3.2);
+  if (giftError) toast(giftError, 6000);
 });
 
 if (import.meta.env.DEV) {

@@ -216,6 +216,7 @@ body.show .skip { opacity: 1; visibility: visible; }
 .letter-actions button:first-child { margin-left: -16px; }
 .letter-actions button:hover { background: rgba(138, 90, 42, .1); }
 .letter-actions button:active { transform: scale(.95); }
+.letter-actions button:disabled { opacity: .6; cursor: default; }
 .letter-actions .main { background: #8f131c; color: #fff5e4; }
 .letter-actions .main:hover { background: #a51a24; }
 #letter-edit label { display: grid; gap: 5px; margin-bottom: 14px; font: 500 12.5px var(--font); color: #8d7458; }

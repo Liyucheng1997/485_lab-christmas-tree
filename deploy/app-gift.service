@@ -1,0 +1,21 @@
+[Unit]
+Description=app-gift
+After=network.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/opt/apps/gift
+ExecStart=/usr/bin/node gift-server.mjs
+Environment=PORT=4485
+Environment=DATA_DIR=/var/lib/gift
+StateDirectory=gift
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+Restart=always
+RestartSec=3
+MemoryMax=150M
+
+[Install]
+WantedBy=multi-user.target

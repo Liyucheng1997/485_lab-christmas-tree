@@ -1,5 +1,14 @@
 import * as THREE from "three";
 
+/** 整个世界外面罩着的那层玻璃。站在雪地里时它有 400 那么大（就是夜空），镜头退远后一路缩成桌上的水晶球。
+ *  uR 半径 · uC 球心 · uG 退出去多少（0 在雪地里，1 在书桌前） · uOut 镜头是否已经在玻璃外面 */
+export const GLOBE_R = 6.4;
+export const W = { uR: { value: 400 }, uC: { value: new THREE.Vector3(0, 2.3, 0) }, uG: { value: 0 }, uOut: { value: 0 } };
+export const GLOBE_C = new THREE.Vector3(0, 2.3, 0);
+
+export const HOME_ANG = 0.42; // 主视角的方位角：村庄、底座铭牌、书桌都按它来摆
+export const LITE = matchMedia("(pointer: coarse)").matches; // 手机、平板：少画一点
+
 export const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const smoothstep = (a, b, v) => {
@@ -58,3 +67,15 @@ export function radialTexture(size, stops) {
 }
 
 export const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
+/** 带一点过冲的弹出：t 在 0..1。 */
+export const backOut = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : 1 + 2.2 * Math.pow(t - 1, 3) + 1.2 * Math.pow(t - 1, 2));
+
+/** 着色器里共用的二维噪声。 */
+export const GLSL_NOISE = /* glsl */ `
+  float h21(vec2 p) { p = fract(p * vec2(234.34, 435.345)); p += dot(p, p + 34.23); return fract(p.x * p.y); }
+  float vnoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
+  }
+  float fbm(vec2 p) { return vnoise(p) * 0.55 + vnoise(p * 2.07 + 9.1) * 0.28 + vnoise(p * 4.13 + 3.7) * 0.17; }`;

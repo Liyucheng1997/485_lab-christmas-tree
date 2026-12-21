@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-import { mulberry32, clamp, lerp, smoothstep, radialTexture } from "./util.js";
+import { mulberry32, clamp, lerp, smoothstep, radialTexture, backOut } from "./util.js";
 import { TREE } from "./tree.js";
 import { groundHeight } from "./stage.js";
 
@@ -12,7 +12,7 @@ export const PALETTES = {
   ice: { name: "冰蓝", colors: [0x8fd3ff, 0xe6f5ff, 0x4f9dff] },
   redgold: { name: "红金", colors: [0xff3a26, 0xffb43a, 0xff3a26, 0xffd27a] },
 };
-export const MODES = { steady: "常亮", breathe: "呼吸", twinkle: "闪烁", chase: "流水" };
+export const MODES = { music: "随乐", steady: "常亮", breathe: "呼吸", twinkle: "闪烁", chase: "流水" };
 
 export function createDecor(tree, stage) {
   const rand = mulberry32(4242);
@@ -23,6 +23,27 @@ export function createDecor(tree, stage) {
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3(), col = new THREE.Color();
   const polar = (r, y, a, out = new THREE.Vector3()) => out.set(Math.sin(a) * r, y, Math.cos(a) * r);
   const reflective = []; // 这些材质的反射强度跟着环境和灯光走
+
+  // 装扮：uDress 从 0 到 1，灯泡、彩球、珠链自下而上一颗颗蹦出来
+  const dressU = { uDress: { value: 1 } };
+  const popIn = (mat) => {
+    mat.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, dressU);
+      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nuniform float uDress;").replace(
+        "#include <begin_vertex>",
+        `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+        {
+          vec3 ip = instanceMatrix[3].xyz;
+          float jit = fract(sin(dot(ip, vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 0.1;
+          float t = clamp((uDress * 1.26 - ip.y / 4.6 * 0.9 - jit) / 0.16, 0.0, 1.0), u = t - 1.0;
+          transformed *= t <= 0.0 ? 0.0 : 1.0 + 3.2 * u * u * u + 2.2 * u * u;
+        }
+        #endif`
+      );
+    };
+    return mat;
+  };
 
   // ================================================================ 灯串
   const bulbsPos = [];
@@ -41,10 +62,10 @@ export function createDecor(tree, stage) {
   const nb = bulbsPos.length;
   const bulbGeo = new THREE.SphereGeometry(0.021, 10, 8);
   bulbGeo.scale(1, 1.45, 1);
-  const bulbs = new THREE.InstancedMesh(bulbGeo, new THREE.MeshBasicMaterial({ toneMapped: false }), nb);
+  const bulbs = new THREE.InstancedMesh(bulbGeo, popIn(new THREE.MeshBasicMaterial({ toneMapped: false })), nb);
   const sockets = new THREE.InstancedMesh(
     new THREE.CylinderGeometry(0.008, 0.011, 0.02, 6).translate(0, 0.034, 0),
-    new THREE.MeshStandardMaterial({ color: 0x0f2a18, roughness: 0.7 }),
+    popIn(new THREE.MeshStandardMaterial({ color: 0x0f2a18, roughness: 0.7 })),
     nb
   );
   const bulbRand = new Float32Array(nb * 2);
@@ -67,6 +88,11 @@ export function createDecor(tree, stage) {
       new THREE.TubeGeometry(new THREE.CatmullRomCurve3(wirePts), nb * 3, 0.0035, 4, false),
       new THREE.MeshStandardMaterial({ color: 0x0c2414, roughness: 0.8 })
     );
+    wire.material.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, dressU);
+      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying float vAlong;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvAlong = position.y / 4.6;");
+      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vAlong; uniform float uDress;").replace("#include <clipping_planes_fragment>", "#include <clipping_planes_fragment>\nif (vAlong > uDress * 1.1) discard;");
+    };
     group.add(wire);
   }
 
@@ -123,6 +149,9 @@ export function createDecor(tree, stage) {
   const satin = new THREE.MeshPhysicalMaterial({ metalness: 0.75, roughness: 0.42, envMap: envTex });
   const capMat = new THREE.MeshStandardMaterial({ color: 0xe0b354, metalness: 1, roughness: 0.3, envMap: envTex });
   reflective.push([glossy, 1.5], [satin, 1.3], [capMat, 1.2]);
+  popIn(glossy); popIn(satin);
+  const bCapMat = popIn(capMat.clone());
+  reflective.push([bCapMat, 1.2]);
 
   const BAUBLE_COLORS = [0xb0101c, 0xb0101c, 0xd9a334, 0xd9a334, 0xdfe4ec, 0xf0cf9a, 0x8a0c18, 0xc4862a];
   const picked = [];
@@ -146,9 +175,10 @@ export function createDecor(tree, stage) {
     ];
     return mergeSimple(parts);
   })();
+  const baubles = []; // 每颗球的挂点、大小，敲它的时候要绕着挂点晃
   const makeBaubles = (list, mat) => {
     const mesh = new THREE.InstancedMesh(baubleGeo, mat, list.length);
-    const caps = new THREE.InstancedMesh(capGeo, capMat, list.length);
+    const caps = new THREE.InstancedMesh(capGeo, bCapMat, list.length);
     list.forEach((tp, i) => {
       const r = lerp(0.082, 0.05, tp.t) * R(0.82, 1.12);
       v.copy(tp.p);
@@ -159,6 +189,7 @@ export function createDecor(tree, stage) {
       m4.compose(v, q, s.setScalar(r));
       mesh.setMatrixAt(i, m4);
       caps.setMatrixAt(i, m4);
+      baubles.push({ mesh, caps, i, r, pos: v.clone(), q: q.clone(), swing: 0, t: 0, dir: R(0, 6.28) });
       mesh.setColorAt(i, col.setHex(BAUBLE_COLORS[Math.floor(rand() * BAUBLE_COLORS.length)]));
     });
     mesh.castShadow = true;
@@ -183,7 +214,7 @@ export function createDecor(tree, stage) {
       arc += STEP;
       y += (PITCH * dth) / (Math.PI * 2);
     }
-    const beadMat = new THREE.MeshStandardMaterial({ color: 0xe9bf5e, metalness: 1, roughness: 0.22, envMap: envTex });
+    const beadMat = popIn(new THREE.MeshStandardMaterial({ color: 0xe9bf5e, metalness: 1, roughness: 0.22, envMap: envTex }));
     reflective.push([beadMat, 1.4]);
     const beads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.0135, 8, 6), beadMat, pts.length);
     pts.forEach((bp, i) => beads.setMatrixAt(i, m4.makeTranslation(bp.x, bp.y, bp.z)));
@@ -245,6 +276,7 @@ export function createDecor(tree, stage) {
   group.add(star);
 
   // ================================================================ 树下的礼物
+  const gifts = [];
   {
     const paper = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.55, metalness: 0.05 });
     const ribbon = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.32, metalness: 0.55, envMap: envTex, envMapIntensity: 1 });
@@ -254,7 +286,7 @@ export function createDecor(tree, stage) {
       [0.98, 1.5, 0.3, 0.4, 0.3, 0xf1ead9, 0xa3141f],
       [1.12, 2.6, 0.5, 0.24, 0.4, 0x1f4b3a, 0xe7bd5b],
       [0.95, 3.7, 0.34, 0.34, 0.34, 0xd9a334, 0xf6f1e4],
-      [1.05, 4.75, 0.42, 0.28, 0.3, 0x243a66, 0xd8dde6],
+      [1.05, 4.75, 0.42, 0.28, 0.3, 0x243a66, 0x9aa6b8],
       [1.34, 1.05, 0.26, 0.2, 0.22, 0xe9e2d0, 0x1f4b3a],
       [1.4, 5.5, 0.28, 0.24, 0.26, 0x8a0c18, 0xf6f1e4],
     ];
@@ -282,6 +314,8 @@ export function createDecor(tree, stage) {
       g.position.y = groundHeight(g.position.x, g.position.z) + h / 2 - 0.015;
       g.rotation.y = a + R(-0.5, 0.5);
       g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      g.userData.y = g.position.y;
+      gifts.push(g);
       group.add(g);
     }
   }
@@ -322,7 +356,8 @@ export function createDecor(tree, stage) {
   }
 
   // ================================================================ 状态与每帧更新
-  const state = { on: false, level: 0, palette: "warm", mode: "twinkle", brightness: 0.8 };
+  const state = { on: false, level: 0, palette: "warm", mode: "music", brightness: 0.8, dress: 1, starK: 1, music: false };
+  const pulses = []; // 正在回响的音符：{ y, a }
   const avg = new THREE.Color();
 
   function setPalette(name) {
@@ -336,25 +371,37 @@ export function createDecor(tree, stage) {
   }
   setPalette(state.palette);
 
-  const MODE_GAIN = { steady: 1, breathe: 0.82, twinkle: 0.8, chase: 0.62 };
+  state.starBoost = 0;
+  const swingQ = new THREE.Quaternion(), swingAxis = new THREE.Vector3();
+  const MODE_GAIN = { music: 0.74, steady: 1, breathe: 0.82, twinkle: 0.8, chase: 0.62 };
   function update(elapsed, dt) {
     state.level = clamp(state.level + (state.on ? dt / 2.0 : -dt / 0.7), 0, 1);
     const lv = state.level, B = lerp(0.35, 1.25, state.brightness);
     const colors = bulbs.instanceColor.array;
     const nP = PALETTES[state.palette].colors.length;
+    dressU.uDress.value = state.dress;
+    gifts.forEach((g, i) => { const k = backOut(clamp((state.dress - 0.02 - i * 0.06) / 0.2, 0, 1)); g.visible = k > 0.001; g.scale.setScalar(Math.max(k, 0.001)); g.position.y = g.userData.y; });
+    for (let i = pulses.length - 1; i >= 0; i--) { pulses[i].a *= Math.exp(-dt * 3.1); if (pulses[i].a < 0.02) pulses.splice(i, 1); }
+    const byMusic = state.mode === "music" && state.music;
+    for (let i = 0; i < 4; i++) { const p = byMusic ? pulses[pulses.length - 1 - i] : null; tree.uniforms.uPulse.value[i].set(p ? p.y : 0, p ? p.a * 1.5 : 0); }
     for (let i = 0; i < nb; i++) {
       const wipe = clamp((lv * 1.25 - i / (nb - 1)) * 6, 0, 1); // 自下而上依次点亮
       let m = 1;
       const r1 = bulbRand[i * 2], r2 = bulbRand[i * 2 + 1];
       if (state.mode === "breathe") m = 0.5 + 0.5 * Math.sin(elapsed * 1.5 + ((i % nP) / nP) * Math.PI * 2);
-      else if (state.mode === "twinkle") {
+      else if (byMusic) {
+        // 随乐：平时像余烬一样微微起伏，音符落在哪个高度，哪一圈就亮起来
+        m = 0.58 + 0.14 * Math.sin(elapsed * (0.6 + r1) + r2 * 40);
+        const by = bulbsPos[i].y;
+        for (let n = 0; n < pulses.length; n++) { const dy = (by - pulses[n].y) * 3.4, w = dy * dy; if (w < 6) m += Math.exp(-w) * pulses[n].a * 1.25; }
+      } else if (state.mode === "twinkle" || state.mode === "music") {
         const w = Math.sin(elapsed * (0.8 + r1 * 2.2) + r2 * 40);
         m = 0.55 + 0.45 * w * Math.abs(w) + (Math.sin(elapsed * 7 * (0.5 + r2) + r1 * 90) > 0.985 ? 0.6 : 0);
       } else if (state.mode === "chase") {
         const f = (i / 14 - elapsed * 0.55) % 1;
         m = 0.12 + 0.88 * Math.pow(f < 0 ? f + 1 : f, 2.2);
       }
-      m = lerp(0.18, 1, clamp(m, 0, 1.6));
+      m = lerp(0.18, 1, clamp(m, 0, 1.9));
       const k = wipe * m * B;
       const c = paletteColors[i];
       const lit = 0.16 + k * 1.75; // 没亮的时候是一颗有色玻璃泡
@@ -375,20 +422,53 @@ export function createDecor(tree, stage) {
     const sk = smoothstep(0.82, 1.0, lv);
     const flash = sk > 0 && sk < 1 ? Math.sin(sk * Math.PI) * 0.8 : 0;
     const pulse = 1 + 0.08 * Math.sin(elapsed * 2.1);
-    starMat.emissiveIntensity = sk * 0.8 * pulse * lerp(0.6, 1.1, state.brightness) + flash * 1.0;
-    starGlow.material.opacity = sk * 0.26 * pulse + flash * 0.3;
-    starFlare.material.opacity = sk * (0.22 + 0.1 * Math.sin(elapsed * 1.3)) + flash * 0.6;
+    starMat.emissiveIntensity = sk * 0.62 * pulse * lerp(0.6, 1.1, state.brightness) + flash * 1.0 + state.starBoost * 2.4;
+    starGlow.material.opacity = sk * 0.13 * pulse + flash * 0.3 + state.starBoost * 0.8;
+    star.scale.setScalar(Math.max(0.001, state.starK));
+    starFlare.material.opacity = sk * (0.22 + 0.1 * Math.sin(elapsed * 1.3)) + flash * 0.6 + state.starBoost * 0.7;
     starFlare.material.rotation = elapsed * 0.12;
     starLight.intensity = sk * 1.4;
     // 星星始终把正面转向镜头（只绕竖轴转），从哪个方向看都是完整的五角星
     star.rotation.y = Math.atan2(stage.camera.position.x, stage.camera.position.z);
 
+    // 被敲到的彩球绕着挂点晃
+    for (const b of baubles) {
+      if (b.swing < 0.003) continue;
+      b.t += dt; b.swing *= Math.exp(-dt * 1.5);
+      const ang = Math.sin(b.t * 8.5) * b.swing;
+      swingQ.setFromAxisAngle(swingAxis.set(Math.cos(b.dir), 0, Math.sin(b.dir)), ang);
+      v.set(0, -b.r * 1.7, 0).applyQuaternion(swingQ).add(b.pos); v.y += b.r * 1.7;
+      m4.compose(v, q.copy(swingQ).multiply(b.q), s.setScalar(b.r));
+      b.mesh.setMatrixAt(b.i, m4); b.caps.setMatrixAt(b.i, m4);
+      b.mesh.instanceMatrix.needsUpdate = b.caps.instanceMatrix.needsUpdate = true;
+    }
+
     const envI = stage.env.envIntensity;
     for (const [mat, mul] of reflective) mat.envMapIntensity = (envI + 0.1 + gain * 0.45) * mul;
   }
 
+  /** 音符落到树上：y 是高度，a 是力度。 */
+  function pulse(y, a) {
+    pulses.push({ y, a });
+    if (pulses.length > 9) pulses.shift();
+  }
+  /** 射线碰到的那颗彩球（只算朝着镜头这一面的）。 */
+  function pickBauble(ray) {
+    let best = null, bd = 1e9;
+    for (const b of baubles) {
+      const d = ray.ray.distanceSqToPoint(b.pos), along = v.subVectors(b.pos, ray.ray.origin).dot(ray.ray.direction);
+      const rr = b.r * 1.35 + along * 0.0022; // 离得远就放宽一点，好点
+      if (d < rr * rr && along < bd) { bd = along; best = b; }
+    }
+    if (!best) return null;
+    const center = Math.hypot(ray.ray.origin.x, ray.ray.origin.z);
+    return bd < center + 0.25 ? best : null;
+  }
+  function ring(b, amt = 0.55) { b.swing = Math.min(0.9, b.swing + amt); if (b.swing <= amt) b.t = 0; }
+  function shakeAll() { for (const b of baubles) { b.dir = Math.random() * 6.28; ring(b, 0.25 + Math.random() * 0.4); } }
+
   return {
-    group, star, state, update, setPalette,
+    group, star, state, update, setPalette, pulse, pickBauble, ring, shakeAll, baubles, STAR_HOME: star.position.clone(),
     stats: { bulbs: nb, baubles: picked.length },
   };
 }

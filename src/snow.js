@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { mulberry32 } from "./util.js";
+import { mulberry32, W } from "./util.js";
 
 /* 飘雪：一万多片雪花全在顶点着色器里运动（下落、左右飘、被风带走、出界后绕回），CPU 每帧只更新几个数。 */
 const MAX = 15000;
@@ -26,6 +26,7 @@ export function createSnow(stage) {
     uBox: { value: BOX },
     uGust: { value: 0.2 },
     uTint: { value: new THREE.Color(0xffffff) },
+    ...W,
   };
   const points = new THREE.Points(
     geo,
@@ -35,7 +36,8 @@ export function createSnow(stage) {
       depthWrite: false,
       vertexShader: /* glsl */ `
         attribute vec4 aSeed;
-        uniform float uTime, uFall, uAmount, uScale, uGust;
+        uniform float uTime, uFall, uAmount, uScale, uGust, uR, uG;
+        uniform vec3 uC;
         uniform vec2 uDrift;
         uniform vec3 uBox;
         varying float vAlpha;
@@ -52,11 +54,13 @@ export function createSnow(stage) {
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           gl_Position = projectionMatrix * mv;
           float size = mix(0.022, 0.058, aSeed.x * aSeed.x);
+          size *= mix(1.0, 1.35, uG);
           float px = size * uScale / max(-mv.z, 0.2);
           gl_PointSize = clamp(px, 1.2, 46.0);
           // 贴脸的大雪花虚一点（像失焦），上下边界淡入淡出
           vAlpha = 0.92 * (1.0 - smoothstep(10.0, 46.0, px)) * smoothstep(-0.6, 0.6, p.y) * (1.0 - smoothstep(uBox.y - 2.5, uBox.y - 0.6, p.y));
-          if (aSeed.w > uAmount) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          // 玻璃缩回来以后，只剩球里的雪；球里空间小，多放一些才看得见
+          if (aSeed.w > mix(uAmount, max(uAmount, 0.0) * 2.4, uG) || distance(p, uC) > uR - 0.12 || p.y < 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         }`,
       fragmentShader: /* glsl */ `
         uniform vec3 uTint;

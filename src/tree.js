@@ -134,6 +134,27 @@ function makeBarkTexture() {
   return tex;
 }
 
+/* 生长：uGrow 从 0 到 1，树从下往上、从树干往外一层层舒展开。
+ * 每个点按「它在树上的高度和离树干的距离」决定什么时候轮到自己。 */
+const GROW_GLSL = /* glsl */ `
+  uniform float uGrow;
+  float growK(vec3 p) {
+    float t = clamp((uGrow * 1.02 - clamp(p.y / 4.5, 0.0, 1.0) * 0.66 - length(p.xz) * 0.07) / 0.22, 0.0, 1.0);
+    float u = t - 1.0;
+    return t <= 0.0 ? 0.0 : 1.0 + 1.9 * u * u * u + 0.9 * u * u;
+  }`;
+const GROW_PROJECT = /* glsl */ `
+  vec4 mvPosition = vec4(transformed, 1.0);
+  #ifdef USE_INSTANCING
+    mvPosition = instanceMatrix * mvPosition;
+    float gk2 = growK(instanceMatrix[3].xyz);
+  #else
+    float gk2 = growK(mvPosition.xyz);
+  #endif
+  mvPosition.xz *= gk2;
+  mvPosition = modelViewMatrix * mvPosition;
+  gl_Position = projectionMatrix * mvPosition;`;
+
 /** 给材质加上：细枝随风轻颤、朝上的面积雪、被灯串就近染亮（aGlow 由灯串按距离烘进每根细枝）。 */
 export function applyFoliageShader(mat, U, { clump = false } = {}) {
   mat.onBeforeCompile = (sh) => {
@@ -145,7 +166,9 @@ export function applyFoliageShader(mat, U, { clump = false } = {}) {
         attribute vec4 aGlow;
         ${clump ? "attribute float aThresh;" : ""}
         varying vec3 vGlow; varying vec3 vWN; varying float vHash;
-        uniform float uTime, uWipe, uSway, uSnow;`
+        uniform float uTime, uWipe, uSway, uSnow;
+        uniform vec2 uPulse[4];
+        ${GROW_GLSL}`
       )
       .replace(
         "#include <begin_vertex>",
@@ -162,10 +185,20 @@ export function applyFoliageShader(mat, U, { clump = false } = {}) {
                  transformed.x += sin(uTime * 2.3 + ph) * bend;
                  transformed.z += cos(uTime * 1.9 + ph * 1.3) * bend;`
           }
+          transformed *= growK(ip);
         #endif
-        vGlow = aGlow.rgb * clamp((uWipe * 1.25 - aGlow.a) * 6.0, 0.0, 1.0);`
+        vGlow = aGlow.rgb * clamp((uWipe * 1.25 - aGlow.a) * 6.0, 0.0, 1.0);
+        #ifdef USE_INSTANCING
+        {
+          // 音符响起时，那一圈高度的枝叶跟着亮一下
+          float pl = 0.0;
+          for (int i = 0; i < 4; i++) { float dy = (ip.y - uPulse[i].x) * 3.6; pl += exp(-dy * dy) * uPulse[i].y; }
+          vGlow *= 1.0 + pl;
+        }
+        #endif`
       )
-      .replace("#include <defaultnormal_vertex>", "#include <defaultnormal_vertex>\nvWN = inverseTransformDirection(transformedNormal, viewMatrix);");
+      .replace("#include <defaultnormal_vertex>", "#include <defaultnormal_vertex>\nvWN = inverseTransformDirection(transformedNormal, viewMatrix);")
+      .replace("#include <project_vertex>", GROW_PROJECT);
     sh.fragmentShader = sh.fragmentShader
       .replace(
         "#include <common>",
@@ -364,6 +397,11 @@ export function buildTree(seed = 20261225) {
   // ---- 细枝实例
   const U = {
     uTime: { value: 0 }, uWipe: { value: 0 }, uSway: { value: 0.05 }, uSnow: { value: 0.5 }, uGlowK: { value: 0 },
+    uGrow: { value: 1 }, uPulse: { value: Array.from({ length: 4 }, () => new THREE.Vector2(0, 0)) },
+  };
+  woodMat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, { uGrow: U.uGrow });
+    sh.vertexShader = sh.vertexShader.replace("#include <common>", `#include <common>\n${GROW_GLSL}`).replace("#include <project_vertex>", GROW_PROJECT);
   };
   const needleMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0 });
   applyFoliageShader(needleMat, U);
